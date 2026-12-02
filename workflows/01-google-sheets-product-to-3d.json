@@ -1,0 +1,475 @@
+{
+	"name": "Turn new Google Sheets products into GLB models",
+	"nodes": [
+		{
+			"id": "6bfcef5d-8a7a-4980-8ea7-db8b68e6a736",
+			"name": "Setup and API access",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-850.5, -310.8],
+			"parameters": {
+				"content": "### How it works\nWhen a new product row arrives, the workflow validates its image URL and request ID. It turns the image into a 3D model, stores the GLB in S3, and delivers it to a Telegram chat. Cormak generates a GLB asynchronously. If a job times out, save the generation ID and use Get Generation to check it later.\n\n### Setup\nInstall **Cormak AI 3D Generator** and [Set up a Cormak API key](https://app.cormak.app/api). Assign it to each Cormak step. Your Cormak account needs Pro, Business, or Elite and available AI credits. Connect Sheets, S3, and Telegram. Select your sheet and replace the bucket and chat ID. Set the approved image host. Try one synthetic input before activating the workflow. Basic has a maximum quote of 25 AI credits per model. [API docs](https://cormak.app/api/docs) · Powered by Cormak.",
+				"width": 750,
+				"height": 382,
+				"color": 1
+			}
+		},
+		{
+			"id": "38b75f6e-bc77-4ad3-82f1-7f560afb54bb",
+			"name": "Sample product row",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [0, 210],
+			"parameters": {
+				"content": "## Product sheet columns\n`product_name`: White mug\n`image_url`: https://assets.example.com/mug.png\n`request_id`: 9cc1947c-4513-46e6-8cb3-63e510ca4397\nUse a new UUID for each product or image revision.",
+				"width": 530,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "a772fd8e-7295-4ec5-80c8-ac504db34d3e",
+			"name": "New Product Row",
+			"type": "n8n-nodes-base.googleSheetsTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyMinute"
+						}
+					]
+				},
+				"authentication": "triggerOAuth2",
+				"documentId": {
+					"__rl": true,
+					"value": "REPLACE_WITH_SPREADSHEET_ID",
+					"mode": "id"
+				},
+				"sheetName": {
+					"__rl": true,
+					"value": "0",
+					"mode": "id"
+				},
+				"event": "rowAdded",
+				"options": {}
+			}
+		},
+		{
+			"id": "58bb5348-9f62-45c3-8f39-31f66bf7ea81",
+			"name": "Check Image Host and Request ID",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [270, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.image_url?.startsWith('https://assets.example.com/') === true && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.request_id ?? '') }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "b0f4c741-265e-4254-8b99-f138f6a4519a",
+			"name": "Fetch Product Image as Binary",
+			"type": "n8n-nodes-base.httpRequest",
+			"typeVersion": 4.4,
+			"position": [540, 0],
+			"parameters": {
+				"url": "={{ $json.image_url }}",
+				"options": {
+					"timeout": 20000,
+					"redirect": {
+						"redirect": {
+							"followRedirects": false
+						}
+					},
+					"response": {
+						"response": {
+							"responseFormat": "file",
+							"outputPropertyName": "data"
+						}
+					}
+				}
+			}
+		},
+		{
+			"id": "c04230ff-1584-4db1-826b-76ac270c70e4",
+			"name": "Start Product Image to 3D",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [810, 0],
+			"parameters": {
+				"operation": "imageTo3d",
+				"quality": "basic",
+				"binaryProperties": "data",
+				"options": {
+					"requestId": "={{ $('New Product Row').item.json.request_id }}",
+					"maxCredits": 25
+				}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "14261670-8fc2-44eb-8ec5-f00e2426f15a",
+			"name": "Wait for Cormak Generation",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1080, 0],
+			"parameters": {
+				"operation": "waitForGeneration",
+				"generationId": "={{ $json.generation_id ?? '' }}",
+				"pollInterval": 15,
+				"maxWait": 900,
+				"pollConcurrency": 1
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "6ad67181-d941-4f75-88af-f8971764d28c",
+			"name": "Check GLB Readiness",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [1350, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.status === 'completed' && !$json.timed_out }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "06c259a7-9d39-4197-8b47-be94bf288beb",
+			"name": "Download GLB",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1620, 0],
+			"parameters": {
+				"operation": "downloadModel",
+				"generationId": "={{ $json.status === 'completed' && !$json.timed_out ? $json.generation_id : '' }}",
+				"outputProperty": "data"
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "157c86ef-0360-4634-8a1c-2234e66e16f4",
+			"name": "Store Product GLB in S3",
+			"type": "n8n-nodes-base.awsS3",
+			"typeVersion": 2,
+			"position": [1890, 0],
+			"parameters": {
+				"resource": "file",
+				"operation": "upload",
+				"bucketName": "REPLACE_WITH_S3_BUCKET",
+				"fileName": "={{ 'products/' + $('Download GLB').item.json.generation_id + '.glb' }}",
+				"binaryData": true,
+				"binaryPropertyName": "data",
+				"additionalFields": {}
+			}
+		},
+		{
+			"id": "f01a2dc7-a8f5-4b00-8c04-f228da96137d",
+			"name": "Read Stored GLB",
+			"type": "n8n-nodes-base.awsS3",
+			"typeVersion": 2,
+			"position": [2160, 0],
+			"parameters": {
+				"resource": "file",
+				"operation": "download",
+				"bucketName": "={{ $('Store Product GLB in S3').params.bucketName }}",
+				"fileKey": "={{ 'products/' + $('Download GLB').item.json.generation_id + '.glb' }}",
+				"binaryPropertyName": "data"
+			}
+		},
+		{
+			"id": "631e80a5-9364-40d9-8090-1cbf243aeee9",
+			"name": "Send Stored GLB to Telegram",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [2430, 0],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendDocument",
+				"binaryData": true,
+				"binaryPropertyName": "data",
+				"additionalFields": {}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "4dda7b2e-bffa-435f-8e75-4cf4c9ae93fa",
+			"name": "Report Invalid Product Row",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [540, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "Product skipped. Check the request ID and approved image URL.",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "72162fdb-4298-4e2a-8ea5-9d6d7e97f21b",
+			"name": "Report Product Generation Status",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1620, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'Cormak generation ' + ($json.generation_id ?? 'unavailable') + ': ' + ($json.timed_out ? 'timed out; check the same ID later' : ($json.status ?? 'error')) + '. ' + ($json.error?.message ?? (typeof $json.error === 'string' ? $json.error : '')) }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "beb4ce33-fc02-43c3-81d2-8feed1f010d0",
+			"name": "Send S3 Object Key",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [2700, 210],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'Product GLB stored at s3://' + $('Store Product GLB in S3').params.bucketName + '/products/' + $('Download GLB').item.json.generation_id + '.glb' }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "5a2db96e-5681-4408-87b2-606333591dd8",
+			"name": "Validate the incoming product",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-75.60000000000001, -180.6],
+			"parameters": {
+				"content": "## Validate the incoming product\nUse a trusted image origin and reuse the product revision UUID on delivery retries.",
+				"width": 760,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "09ab0a2f-80c4-4f1d-8781-14d16d048a3f",
+			"name": "Generate the product model",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [734.4, -180.6],
+			"parameters": {
+				"content": "## Generate the product model\nPoll the job with a deadline and download its GLB when ready.",
+				"width": 1030,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "41acff94-ec4b-433d-8ad6-6200db8bfbf4",
+			"name": "Store and deliver the GLB",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [1814.3999999999999, -180.6],
+			"parameters": {
+				"content": "## Store and deliver the GLB\nRead the stored file for Telegram. Send its S3 location if the bot cannot upload the file.",
+				"width": 760,
+				"height": 143,
+				"color": 7
+			}
+		}
+	],
+	"connections": {
+		"New Product Row": {
+			"main": [
+				[
+					{
+						"node": "Check Image Host and Request ID",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check Image Host and Request ID": {
+			"main": [
+				[
+					{
+						"node": "Fetch Product Image as Binary",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Invalid Product Row",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Fetch Product Image as Binary": {
+			"main": [
+				[
+					{
+						"node": "Start Product Image to 3D",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Start Product Image to 3D": {
+			"main": [
+				[
+					{
+						"node": "Wait for Cormak Generation",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Product Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for Cormak Generation": {
+			"main": [
+				[
+					{
+						"node": "Check GLB Readiness",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Product Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check GLB Readiness": {
+			"main": [
+				[
+					{
+						"node": "Download GLB",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Product Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Download GLB": {
+			"main": [
+				[
+					{
+						"node": "Store Product GLB in S3",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Product Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Store Product GLB in S3": {
+			"main": [
+				[
+					{
+						"node": "Read Stored GLB",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Read Stored GLB": {
+			"main": [
+				[
+					{
+						"node": "Send Stored GLB to Telegram",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Send Stored GLB to Telegram": {
+			"main": [
+				[],
+				[
+					{
+						"node": "Send S3 Object Key",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"active": false,
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

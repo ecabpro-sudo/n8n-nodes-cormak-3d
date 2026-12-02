@@ -1,0 +1,23 @@
+name: Report a bug
+description: Report a reproducible issue with the Cormak n8n node
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Package, n8n, and Node.js versions
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps and expected behavior
+      description: Include the operation and sanitized inputs, with credentials and signed URLs removed.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include the error code or message with sensitive data removed.
+    validations:
+      required: true

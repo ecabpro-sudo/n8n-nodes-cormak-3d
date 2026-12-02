@@ -1,0 +1,59 @@
+{
+  "name": "n8n-nodes-cormak-3d",
+  "version": "1.0.0",
+  "description": "Generate GLB 3D models from text or product images in n8n with the Cormak AI 3D Model Generation API.",
+  "license": "MIT",
+  "author": { "name": "Cormak", "email": "support@cormak.app", "url": "https://cormak.app" },
+  "homepage": "https://cormak.app/features/ai-3d-generator",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ecabpro-sudo/n8n-nodes-cormak-3d.git"
+  },
+  "bugs": { "url": "https://github.com/ecabpro-sudo/n8n-nodes-cormak-3d/issues" },
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n 3d generator",
+    "ai 3d model generator",
+    "text to 3d",
+    "image to 3d",
+    "3d model generation api",
+    "glb generator",
+    "3d asset automation",
+    "ecommerce 3d",
+    "cormak ai"
+  ],
+  "engines": { "node": ">=24.0.0" },
+  "files": ["dist/credentials", "dist/nodes", "docs", "workflows", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"],
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "typecheck": "tsc --noEmit",
+    "lint": "n8n-node lint",
+    "format": "prettier --write credentials nodes scripts tests workflows",
+    "format:check": "prettier --check credentials nodes scripts tests workflows",
+    "test": "npm run build && node --test tests/*.test.cjs",
+    "smoke:live": "node scripts/live-smoke.mjs",
+    "prepublishOnly": "n8n-node prerelease"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": ["dist/credentials/Cormak3dApi.credentials.js"],
+    "nodes": ["dist/nodes/Cormak3D/Cormak3D.node.js"]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "1.4.1",
+    "@types/node": "^24.0.0",
+    "eslint": "9.32.0",
+    "n8n-workflow": "2.50.5",
+    "prettier": "3.6.2",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "peerDependenciesMeta": {
+    "n8n-workflow": { "optional": true }
+  },
+  "publishConfig": { "access": "public" }
+}

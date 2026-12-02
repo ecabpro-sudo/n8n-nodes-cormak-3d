@@ -1,0 +1,521 @@
+{
+	"name": "Build a WooCommerce 3D product catalog",
+	"nodes": [
+		{
+			"id": "3b749780-3227-4ee3-8cee-b269a2a980c6",
+			"name": "Setup and API access",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-850.5, -310.8],
+			"parameters": {
+				"content": "### How it works\nWhen WooCommerce creates a product, the workflow reads its first image and makes a GLB for the product catalog. It stores the file in S3 and optionally sets storefront viewer metadata before notifying the store manager. Cormak generates a GLB asynchronously. If a job times out, save the generation ID and use Get Generation to check it later.\n\n### Setup\nInstall **Cormak AI 3D Generator** and [Set up a Cormak API key](https://app.cormak.app/api). Assign it to each Cormak step. Your Cormak account needs Pro, Business, or Elite and available AI credits. Connect WooCommerce, S3, and Telegram. Replace the approved image host and store namespace. Product metadata updates are disabled by default. Try one synthetic input before activating the workflow. Basic has a maximum quote of 25 AI credits per model. [API docs](https://cormak.app/api/docs) · Powered by Cormak.",
+				"width": 750,
+				"height": 382,
+				"color": 1
+			}
+		},
+		{
+			"id": "45650e9d-06de-4db9-8b31-68a134db4e0a",
+			"name": "Enable viewer metadata",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [2160, 210],
+			"parameters": {
+				"content": "## Optional storefront update\nSet a viewer-supported metadata key and an HTTPS asset base URL served by your CDN. Then enable the metadata branch. WooCommerce uses extension-specific metadata to display GLB. Use a test product first.",
+				"width": 650,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "67d817da-fde7-4950-87af-8fbf766848ed",
+			"name": "Sample WooCommerce product",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [0, 210],
+			"parameters": {
+				"content": "## Test data\nCreate a product such as “Ceramic mug” with a primary PNG, JPEG, or WebP image. Replace the approved image host with your WooCommerce media origin. Give each store its own request UUID prefix to prevent collisions.",
+				"width": 530,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "cfedd247-728f-4084-813c-cf425c6e28d9",
+			"name": "New WooCommerce Product",
+			"type": "n8n-nodes-base.wooCommerceTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {
+				"event": "product.created"
+			}
+		},
+		{
+			"id": "68bf19f4-9ebd-4de6-88d4-94a4895ada48",
+			"name": "Read WooCommerce Product",
+			"type": "n8n-nodes-base.wooCommerce",
+			"typeVersion": 1,
+			"position": [270, 0],
+			"parameters": {
+				"resource": "product",
+				"operation": "get",
+				"productId": "={{ String($json.id) }}"
+			}
+		},
+		{
+			"id": "6f48f5c5-22cc-47b7-8efd-9c477d1af7aa",
+			"name": "Check Approved Product Image",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [540, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.images?.[0]?.src?.startsWith('https://assets.example.com/') === true && Number.isSafeInteger($json.id) && $json.id > 0 && $json.id <= 281474976710655 }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "8eb41621-bb36-47c8-8de2-a0042c38c8ce",
+			"name": "Fetch WooCommerce Image as Binary",
+			"type": "n8n-nodes-base.httpRequest",
+			"typeVersion": 4.4,
+			"position": [810, 0],
+			"parameters": {
+				"url": "={{ $json.images[0].src }}",
+				"options": {
+					"timeout": 20000,
+					"redirect": {
+						"redirect": {
+							"followRedirects": false
+						}
+					},
+					"response": {
+						"response": {
+							"responseFormat": "file",
+							"outputPropertyName": "data"
+						}
+					}
+				}
+			}
+		},
+		{
+			"id": "bfdc0d25-6aa4-4691-8204-fe023994d8c8",
+			"name": "Start WooCommerce Image to 3D",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1080, 0],
+			"parameters": {
+				"operation": "imageTo3d",
+				"quality": "basic",
+				"binaryProperties": "data",
+				"options": {
+					"requestId": "={{ '39007238-ad47-4b11-8e69-' + $('Read WooCommerce Product').item.json.id.toString(16).padStart(12, '0') }}",
+					"maxCredits": 25
+				}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "1c6fc31a-34b7-4ff1-8a82-ee50412391e6",
+			"name": "Wait for Cormak Generation",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1350, 0],
+			"parameters": {
+				"operation": "waitForGeneration",
+				"generationId": "={{ $json.generation_id ?? '' }}",
+				"pollInterval": 15,
+				"maxWait": 900,
+				"pollConcurrency": 1
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "fa5ff2c7-8fef-4143-884d-69bc1fa93f5c",
+			"name": "Check Catalog Model Readiness",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [1620, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.status === 'completed' && !$json.timed_out }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "b0a99ba5-942a-42d8-8da0-e8401646666b",
+			"name": "Download GLB",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1890, 0],
+			"parameters": {
+				"operation": "downloadModel",
+				"generationId": "={{ $json.status === 'completed' && !$json.timed_out ? $json.generation_id : '' }}",
+				"outputProperty": "data"
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "0e712510-bd00-4a05-8208-6770bf7f538a",
+			"name": "Store Catalog GLB in S3",
+			"type": "n8n-nodes-base.awsS3",
+			"typeVersion": 2,
+			"position": [2160, 0],
+			"parameters": {
+				"resource": "file",
+				"operation": "upload",
+				"bucketName": "REPLACE_WITH_S3_BUCKET",
+				"fileName": "={{ 'catalog/' + $json.generation_id + '.glb' }}",
+				"binaryData": true,
+				"binaryPropertyName": "data",
+				"additionalFields": {}
+			}
+		},
+		{
+			"id": "91268714-5dd5-4a42-860b-4b211ca3f2e8",
+			"name": "Enable Viewer Metadata Update",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [2430, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ false }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "42941434-53ce-447b-83e5-8b83ded3bcaf",
+			"name": "Write GLB URL to Viewer Metadata",
+			"type": "n8n-nodes-base.wooCommerce",
+			"typeVersion": 1,
+			"position": [2700, 0],
+			"parameters": {
+				"resource": "product",
+				"operation": "update",
+				"productId": "={{ String($('Read WooCommerce Product').item.json.id) }}",
+				"updateFields": {},
+				"imagesUi": {},
+				"dimensionsUi": {},
+				"metadataUi": {
+					"metadataValues": [
+						{
+							"key": "REPLACE_WITH_VIEWER_META_KEY",
+							"value": "={{ 'https://models.example.com/catalog/' + $('Download GLB').item.json.generation_id + '.glb' }}"
+						}
+					]
+				}
+			}
+		},
+		{
+			"id": "1a992a81-630b-413e-8233-caf55d950c4d",
+			"name": "Notify the Store Manager",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [2970, 0],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'WooCommerce GLB saved for product ' + $('Read WooCommerce Product').item.json.id + ': catalog/' + $('Download GLB').item.json.generation_id + '.glb' }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "5f7cce70-3106-4536-8819-ba66e2ff9378",
+			"name": "Report Missing or Unapproved Image",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [810, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "Catalog model skipped. Add a primary image on the approved media host.",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "9506dc4a-b34d-4a3a-8801-ce9e8499dceb",
+			"name": "Report Catalog Generation Status",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1890, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'Cormak generation ' + ($json.generation_id ?? 'unavailable') + ': ' + ($json.timed_out ? 'timed out; check the same ID later' : ($json.status ?? 'error')) + '. ' + ($json.error?.message ?? (typeof $json.error === 'string' ? $json.error : '')) }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "f4ab5b73-505e-4f27-8f53-27ed2c7f908a",
+			"name": "Read the new product image",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-75.60000000000001, -180.6],
+			"parameters": {
+				"content": "## Read the new product image\nOnly images from the configured HTTPS media origin can reach the fetch step.",
+				"width": 1030,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "89d570e8-f4e1-4355-869d-21422c439e67",
+			"name": "Generate and store a catalog model",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [1004.4, -180.6],
+			"parameters": {
+				"content": "## Generate and store a catalog model\nKeep the binary GLB in S3 under its generation ID.",
+				"width": 1300,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "57d528f7-a6f8-4106-8335-2902c42e3208",
+			"name": "Update the storefront and notify",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [2354.4, -180.6],
+			"parameters": {
+				"content": "## Update the storefront and notify\nEnable metadata only after configuring the viewer and CDN.",
+				"width": 760,
+				"height": 143,
+				"color": 7
+			}
+		}
+	],
+	"connections": {
+		"New WooCommerce Product": {
+			"main": [
+				[
+					{
+						"node": "Read WooCommerce Product",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Read WooCommerce Product": {
+			"main": [
+				[
+					{
+						"node": "Check Approved Product Image",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check Approved Product Image": {
+			"main": [
+				[
+					{
+						"node": "Fetch WooCommerce Image as Binary",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Missing or Unapproved Image",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Fetch WooCommerce Image as Binary": {
+			"main": [
+				[
+					{
+						"node": "Start WooCommerce Image to 3D",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Start WooCommerce Image to 3D": {
+			"main": [
+				[
+					{
+						"node": "Wait for Cormak Generation",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Catalog Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for Cormak Generation": {
+			"main": [
+				[
+					{
+						"node": "Check Catalog Model Readiness",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Catalog Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check Catalog Model Readiness": {
+			"main": [
+				[
+					{
+						"node": "Download GLB",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Catalog Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Download GLB": {
+			"main": [
+				[
+					{
+						"node": "Store Catalog GLB in S3",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Catalog Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Store Catalog GLB in S3": {
+			"main": [
+				[
+					{
+						"node": "Enable Viewer Metadata Update",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Enable Viewer Metadata Update": {
+			"main": [
+				[
+					{
+						"node": "Write GLB URL to Viewer Metadata",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Notify the Store Manager",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Write GLB URL to Viewer Metadata": {
+			"main": [
+				[
+					{
+						"node": "Notify the Store Manager",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"active": false,
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

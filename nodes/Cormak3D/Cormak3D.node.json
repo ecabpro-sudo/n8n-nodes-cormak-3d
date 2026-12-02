@@ -1,0 +1,12 @@
+{
+	"node": "n8n-nodes-cormak-3d.cormak3D",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["AI"],
+	"subcategories": { "AI": ["Root Nodes"] },
+	"alias": ["Text to 3D", "Image to 3D", "GLB", "3D assets", "Meshy"],
+	"resources": {
+		"credentialDocumentation": [{ "url": "https://cormak.app/api/docs" }],
+		"primaryDocumentation": [{ "url": "https://cormak.app/api/docs" }]
+	}
+}

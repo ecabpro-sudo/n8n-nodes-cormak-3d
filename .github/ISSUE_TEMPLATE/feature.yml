@@ -1,0 +1,15 @@
+name: Request a feature
+description: Suggest a Cormak operation or example workflow
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Workflow you want to build
+      description: Describe the trigger, inputs, and desired output.
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Cormak API documentation link
+      description: Include the public endpoint reference, if applicable.

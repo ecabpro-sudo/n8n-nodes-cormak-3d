@@ -1,0 +1,413 @@
+{
+	"name": "Generate GLB models from Telegram prompts",
+	"nodes": [
+		{
+			"id": "3152f788-1a45-4625-8ea1-f9831aa2a0d9",
+			"name": "Setup and API access",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-850.5, -310.8],
+			"parameters": {
+				"content": "### How it works\nA Telegram message triggers a 3D generation if it is a valid prompt from the approved private chat. The same chat receives the generated GLB or a private link if Telegram rejects the file. Cormak generates a GLB asynchronously. If a job times out, save the generation ID and use Get Generation to check it later.\n\n### Setup\nInstall **Cormak AI 3D Generator** and [Set up a Cormak API key](https://app.cormak.app/api). Assign it to each Cormak step. Your Cormak account needs Pro, Business, or Elite and available AI credits. Connect Telegram. Replace the allowed chat ID in the trigger and gate before activation. Use a private test chat. Try one synthetic input before activating the workflow. Basic has a maximum quote of 25 AI credits per model. [API docs](https://cormak.app/api/docs) · Powered by Cormak.",
+				"width": 750,
+				"height": 382,
+				"color": 1
+			}
+		},
+		{
+			"id": "fbc77e8c-ad3f-4924-8ccc-7e507ff1764a",
+			"name": "Sample bot prompt",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [0, 210],
+			"parameters": {
+				"content": "## Send this to your bot\n“A small sci-fi supply crate with low-poly panels and orange latches”\nEach accepted message can spend up to 25 AI credits. The reply contains the GLB or a private link that expires.",
+				"width": 530,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "3d91f40d-6f84-45fd-83e9-0ac184850c0c",
+			"name": "Receive Telegram Prompt",
+			"type": "n8n-nodes-base.telegramTrigger",
+			"typeVersion": 1.5,
+			"position": [0, 0],
+			"parameters": {
+				"updates": ["message"],
+				"additionalFields": {
+					"chatIds": "REPLACE_WITH_APPROVED_PRIVATE_CHAT_ID"
+				}
+			}
+		},
+		{
+			"id": "7cfa9087-3114-48f4-8aa3-0fd727598119",
+			"name": "Allow Only the Approved Chat",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [270, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ String($json.message?.chat?.id ?? '') === 'REPLACE_WITH_APPROVED_PRIVATE_CHAT_ID' && $json.message?.chat?.type === 'private' && Number.isSafeInteger($json.update_id) && $json.update_id >= 0 && $json.update_id <= 281474976710655 }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "a8971f8a-f490-41a8-8699-16c0afa33171",
+			"name": "Validate Prompt Length",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [540, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ typeof $json.message?.text === 'string' && $json.message?.text.trim().length >= 10 && $json.message?.text.trim().length <= 600 }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "53252e18-984d-4cfe-81a1-583ba2106ac9",
+			"name": "Start Telegram Text to 3D",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [810, 0],
+			"parameters": {
+				"operation": "textTo3d",
+				"quality": "basic",
+				"prompt": "={{ $json.message.text }}",
+				"options": {
+					"requestId": "={{ '86411d22-e49c-4ce7-8b12-' + $json.update_id.toString(16).padStart(12, '0') }}",
+					"maxCredits": 25
+				}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "4d0c6f34-d540-426f-8cea-e4962e330eff",
+			"name": "Wait for Cormak Generation",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1080, 0],
+			"parameters": {
+				"operation": "waitForGeneration",
+				"generationId": "={{ $json.generation_id ?? '' }}",
+				"pollInterval": 15,
+				"maxWait": 900,
+				"pollConcurrency": 1
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "3d817bc2-d1de-428b-8dc6-b549f82fdf3a",
+			"name": "Check Telegram GLB Readiness",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [1350, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.status === 'completed' && !$json.timed_out }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "86801e32-1b30-4141-8d02-ac632dd32f68",
+			"name": "Download GLB",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1620, 0],
+			"parameters": {
+				"operation": "downloadModel",
+				"generationId": "={{ $json.status === 'completed' && !$json.timed_out ? $json.generation_id : '' }}",
+				"outputProperty": "data"
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "c43c3392-8b0d-4f45-80a3-18a5866dd9e7",
+			"name": "Send GLB to the Approved Chat",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1890, 0],
+			"parameters": {
+				"resource": "message",
+				"chatId": "={{ $('Receive Telegram Prompt').item.json.message.chat.id }}",
+				"operation": "sendDocument",
+				"binaryData": true,
+				"binaryPropertyName": "data",
+				"additionalFields": {}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "ffe40ccd-98e0-4956-842c-d0a4a12dd400",
+			"name": "Ask for a Longer Prompt",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [810, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "={{ $('Receive Telegram Prompt').item.json.message.chat.id }}",
+				"operation": "sendMessage",
+				"text": "Send a text description between 10 and 600 characters.",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "09ebbfc4-5717-410d-8212-48434bd4b876",
+			"name": "Report Bot Generation Status",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1620, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "={{ $('Receive Telegram Prompt').item.json.message.chat.id }}",
+				"operation": "sendMessage",
+				"text": "={{ 'Cormak generation ' + ($json.generation_id ?? 'unavailable') + ': ' + ($json.timed_out ? 'timed out; check the same ID later' : ($json.status ?? 'error')) + '. ' + ($json.error?.message ?? (typeof $json.error === 'string' ? $json.error : '')) }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "b961d9ca-0f9a-4bde-82e0-b2d2b78b6c0a",
+			"name": "Send Private GLB Link",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [2160, 210],
+			"parameters": {
+				"resource": "message",
+				"chatId": "={{ $('Receive Telegram Prompt').item.json.message.chat.id }}",
+				"operation": "sendMessage",
+				"text": "={{ 'Your private Cormak GLB link (expires within one hour): ' + $('Download GLB').item.json.download_url }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "6d7099b9-2aa6-4623-8cdf-3f0b9cbbdc7b",
+			"name": "Accept prompts from one chat",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-75.60000000000001, -180.6],
+			"parameters": {
+				"content": "## Accept prompts from one chat\nCheck the private chat ID and prompt length before spending any credits.",
+				"width": 760,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "f28a848c-a4be-4c68-8033-48a9b76193f0",
+			"name": "Generate a GLB from the prompt",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [734.4, -180.6],
+			"parameters": {
+				"content": "## Generate a GLB from the prompt\nThe update ID prevents duplicate jobs when Telegram redelivers an event.",
+				"width": 1030,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "1b59f076-5476-427f-81ca-223da59c313a",
+			"name": "Deliver the result",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [1814.3999999999999, -180.6],
+			"parameters": {
+				"content": "## Deliver the result\nSend the GLB or its temporary private link to the same chat.",
+				"width": 490,
+				"height": 143,
+				"color": 7
+			}
+		}
+	],
+	"connections": {
+		"Receive Telegram Prompt": {
+			"main": [
+				[
+					{
+						"node": "Allow Only the Approved Chat",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Allow Only the Approved Chat": {
+			"main": [
+				[
+					{
+						"node": "Validate Prompt Length",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Validate Prompt Length": {
+			"main": [
+				[
+					{
+						"node": "Start Telegram Text to 3D",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Ask for a Longer Prompt",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Start Telegram Text to 3D": {
+			"main": [
+				[
+					{
+						"node": "Wait for Cormak Generation",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Bot Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for Cormak Generation": {
+			"main": [
+				[
+					{
+						"node": "Check Telegram GLB Readiness",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Bot Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check Telegram GLB Readiness": {
+			"main": [
+				[
+					{
+						"node": "Download GLB",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Bot Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Download GLB": {
+			"main": [
+				[
+					{
+						"node": "Send GLB to the Approved Chat",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Bot Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Send GLB to the Approved Chat": {
+			"main": [
+				[],
+				[
+					{
+						"node": "Send Private GLB Link",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"active": false,
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

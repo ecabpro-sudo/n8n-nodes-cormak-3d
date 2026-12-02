@@ -1,0 +1,357 @@
+{
+	"name": "Batch generate 3D models from Google Sheets",
+	"nodes": [
+		{
+			"id": "8810e9b5-8ecc-48bd-84ee-54a8e47e6d63",
+			"name": "Setup and API access",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-850.5, -310.8],
+			"parameters": {
+				"content": "### How it works\nNew rows in Google Sheets describe assets. The workflow checks the batch budget, starts a small group of jobs together, and saves every completed GLB in S3. The report identifies the individual failures and timeouts. Cormak generates a GLB asynchronously. If a job times out, save the generation ID and use Get Generation to check it later.\n\n### Setup\nInstall **Cormak AI 3D Generator** and [Set up a Cormak API key](https://app.cormak.app/api). Assign it to each Cormak step. Your Cormak account needs Pro, Business, or Elite and available AI credits. Connect Sheets, S3, and Telegram. Caps default to five rows per trigger and 25 credits per row. Adjust batch size and concurrent polls together. Try one synthetic input before activating the workflow. Basic has a maximum quote of 25 AI credits per model. [API docs](https://cormak.app/api/docs) · Powered by Cormak.",
+				"width": 750,
+				"height": 382,
+				"color": 1
+			}
+		},
+		{
+			"id": "622d8509-2d1b-4ed8-8805-a118a3780392",
+			"name": "Sample batch rows",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [0, 210],
+			"parameters": {
+				"content": "## Required sheet columns\n`asset_name`, `prompt`, `request_id`\nTry “Low-poly oak chair with a round seat” and a new UUID. Attach a different UUID to each row. The completion report contains failed and timed-out rows.",
+				"width": 530,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "460d9d1a-8414-490c-857a-9bad33755de1",
+			"name": "New Batch Rows",
+			"type": "n8n-nodes-base.googleSheetsTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyMinute"
+						}
+					]
+				},
+				"authentication": "triggerOAuth2",
+				"documentId": {
+					"__rl": true,
+					"value": "REPLACE_WITH_SPREADSHEET_ID",
+					"mode": "id"
+				},
+				"sheetName": {
+					"__rl": true,
+					"value": "0",
+					"mode": "id"
+				},
+				"event": "rowAdded",
+				"options": {}
+			}
+		},
+		{
+			"id": "67f8e680-0c90-456f-802f-a36f0ddfaa86",
+			"name": "Enforce Batch Credit Budget",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [270, 0],
+			"parameters": {
+				"mode": "runOnceForAllItems",
+				"jsCode": "const maxRows = 5;\nconst items = $input.all();\nif (items.length > maxRows) {\n  throw new Error('Batch exceeds the configured row limit; no jobs were started. Re-run in smaller groups.');\n}\nconst requestIds = items.map(({ json }) => String(json.request_id ?? '').toLowerCase());\nconst uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;\nif (requestIds.some((id) => !uuid.test(id)) || new Set(requestIds).size !== requestIds.length) {\n  throw new Error('Give each row its own request UUID before starting this batch.');\n}\nreturn items;"
+			}
+		},
+		{
+			"id": "0e36582b-3dbf-4b40-8ebc-2c0f68f1d5cd",
+			"name": "Process Up to Two Rows at a Time",
+			"type": "n8n-nodes-base.splitInBatches",
+			"typeVersion": 3,
+			"position": [540, 0],
+			"parameters": {
+				"batchSize": 2,
+				"options": {}
+			}
+		},
+		{
+			"id": "084ab917-70db-4343-84af-c08975bc71ff",
+			"name": "Start Batch Text to 3D",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [810, 0],
+			"parameters": {
+				"operation": "textTo3d",
+				"quality": "basic",
+				"prompt": "={{ $json.prompt }}",
+				"options": {
+					"requestId": "={{ $json.request_id }}",
+					"maxCredits": 25
+				}
+			},
+			"onError": "continueRegularOutput"
+		},
+		{
+			"id": "67283b31-f4bf-44c9-8f5d-b201781e3f5a",
+			"name": "Wait for Cormak Generation",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1080, 0],
+			"parameters": {
+				"operation": "waitForGeneration",
+				"generationId": "={{ $json.generation_id ?? '' }}",
+				"pollInterval": 15,
+				"maxWait": 900,
+				"pollConcurrency": 2
+			},
+			"onError": "continueRegularOutput"
+		},
+		{
+			"id": "6fb592cd-3e17-4de8-8fa5-99d47b8b125a",
+			"name": "Download GLB",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1350, 0],
+			"parameters": {
+				"operation": "downloadModel",
+				"generationId": "={{ $json.status === 'completed' && !$json.timed_out ? $json.generation_id : '' }}",
+				"outputProperty": "data"
+			},
+			"onError": "continueRegularOutput"
+		},
+		{
+			"id": "a4546bac-d957-4c7e-889f-d769aff6ec35",
+			"name": "Save Successful Batch GLBs",
+			"type": "n8n-nodes-base.awsS3",
+			"typeVersion": 2,
+			"position": [1620, 0],
+			"parameters": {
+				"resource": "file",
+				"operation": "upload",
+				"bucketName": "REPLACE_WITH_S3_BUCKET",
+				"fileName": "={{ 'batch/' + ($json.generation_id ?? 'never-uploaded') + '.glb' }}",
+				"binaryData": true,
+				"binaryPropertyName": "data",
+				"additionalFields": {}
+			},
+			"onError": "continueRegularOutput"
+		},
+		{
+			"id": "4e8f7ff6-f9b0-4e23-89a6-8229bbc7330f",
+			"name": "Record Each Row Result",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [1890, 0],
+			"parameters": {
+				"mode": "runOnceForEachItem",
+				"jsCode": "const source = $('New Batch Rows').itemMatching($itemIndex).json;\nconst start = $('Start Batch Text to 3D').itemMatching($itemIndex).json;\nconst wait = $('Wait for Cormak Generation').itemMatching($itemIndex).json;\nconst download = $('Download GLB').itemMatching($itemIndex).json;\nconst uploaded = start.status !== 'error' && !wait.timed_out &&\n  wait.status === 'completed' && download.status === 'completed' && !$json.error;\nreturn { json: {\n  asset_name: source.asset_name ?? '(unnamed)',\n  request_id: source.request_id,\n  generation_id: start.generation_id ?? null,\n  status: uploaded ? 'uploaded' : wait.timed_out ? 'timed_out' : 'failed',\n  object_key: uploaded ? 'batch/' + download.generation_id + '.glb' : null,\n  credits: wait.credits ?? null,\n  error: uploaded ? null : start.error ?? wait.error?.message ?? wait.error ?? download.error ??\n    ($json.error ? 'Storage upload failed' : wait.status ?? 'Check the execution'),\n} };"
+			}
+		},
+		{
+			"id": "367e3835-7368-4be2-8020-16ecd0e4f606",
+			"name": "Space Out Batch Starts",
+			"type": "n8n-nodes-base.wait",
+			"typeVersion": 1.1,
+			"position": [2160, 0],
+			"parameters": {
+				"resume": "timeInterval",
+				"amount": 20,
+				"unit": "seconds"
+			}
+		},
+		{
+			"id": "95d6b9bf-ee16-473c-8259-aa4c61d61249",
+			"name": "Build Batch Completion Report",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [810, 420],
+			"parameters": {
+				"mode": "runOnceForAllItems",
+				"jsCode": "const rows = $input.all().map((item) => item.json);\nconst uploaded = rows.filter((row) => row.status === 'uploaded').length;\nconst timedOut = rows.filter((row) => row.status === 'timed_out').length;\nreturn [{ json: {\n  total: rows.length, uploaded, timed_out: timedOut, failed: rows.length - uploaded - timedOut,\n  confirmed_credits: rows.reduce((total, row) => total + (row.credits ?? 0), 0), rows,\n} }];"
+			}
+		},
+		{
+			"id": "fc5fc1f0-7c35-4ec1-8d5b-8b574ecc5239",
+			"name": "Send Batch Summary to Telegram",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1080, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'Cormak batch: ' + $json.uploaded + ' uploaded, ' + $json.failed + ' failed, ' + $json.timed_out + ' timed out. Confirmed credits: ' + $json.confirmed_credits + '. See the execution for row details.' }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "40631a25-0a33-403b-8a69-51bc9427d565",
+			"name": "Validate the batch budget",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-75.60000000000001, -180.6],
+			"parameters": {
+				"content": "## Validate the batch budget\nRequire unique request UUIDs and cap new rows before launching any paid jobs.",
+				"width": 760,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "b05ceda5-0088-49b8-8f3d-40cc4bf437ed",
+			"name": "Start, check, and store each group",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [734.4, -180.6],
+			"parameters": {
+				"content": "## Start, check, and store each group\nLimit concurrent jobs, then save successful GLBs in S3.",
+				"width": 1030,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "6934d014-d1d8-4fe2-8966-15700503480b",
+			"name": "Record failures and pace requests",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [1814.3999999999999, -180.6],
+			"parameters": {
+				"content": "## Record failures and pace requests\nCapture one result per row and leave time between groups.",
+				"width": 490,
+				"height": 143,
+				"color": 7
+			}
+		}
+	],
+	"connections": {
+		"New Batch Rows": {
+			"main": [
+				[
+					{
+						"node": "Enforce Batch Credit Budget",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Enforce Batch Credit Budget": {
+			"main": [
+				[
+					{
+						"node": "Process Up to Two Rows at a Time",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Process Up to Two Rows at a Time": {
+			"main": [
+				[
+					{
+						"node": "Build Batch Completion Report",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Start Batch Text to 3D",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Start Batch Text to 3D": {
+			"main": [
+				[
+					{
+						"node": "Wait for Cormak Generation",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for Cormak Generation": {
+			"main": [
+				[
+					{
+						"node": "Download GLB",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Download GLB": {
+			"main": [
+				[
+					{
+						"node": "Save Successful Batch GLBs",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Save Successful Batch GLBs": {
+			"main": [
+				[
+					{
+						"node": "Record Each Row Result",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Record Each Row Result": {
+			"main": [
+				[
+					{
+						"node": "Space Out Batch Starts",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Space Out Batch Starts": {
+			"main": [
+				[
+					{
+						"node": "Process Up to Two Rows at a Time",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Build Batch Completion Report": {
+			"main": [
+				[
+					{
+						"node": "Send Batch Summary to Telegram",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"active": false,
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}

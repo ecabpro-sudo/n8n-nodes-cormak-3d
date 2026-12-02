@@ -1,0 +1,396 @@
+{
+	"name": "Generate game assets from new Airtable records",
+	"nodes": [
+		{
+			"id": "823196a7-64f0-4fa1-801a-8042e03e1688",
+			"name": "Setup and API access",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-850.5, -310.8],
+			"parameters": {
+				"content": "### How it works\nWhen an Airtable record describes a new game prop, this workflow generates a model and writes it to a Google Drive project folder. The developer gets a link to the asset in Telegram. Cormak generates a GLB asynchronously. If a job times out, save the generation ID and use Get Generation to check it later.\n\n### Setup\nInstall **Cormak AI 3D Generator** and [Set up a Cormak API key](https://app.cormak.app/api). Assign it to each Cormak step. Your Cormak account needs Pro, Business, or Elite and available AI credits. Connect Airtable, Drive, and Telegram. Select the asset table, project folder, and developer chat. Enable polling after setup. Try one synthetic input before activating the workflow. Basic has a maximum quote of 25 AI credits per model. [API docs](https://cormak.app/api/docs) · Powered by Cormak.",
+				"width": 750,
+				"height": 382,
+				"color": 1
+			}
+		},
+		{
+			"id": "2f4af8a7-521b-475b-8ad4-c32ed918188c",
+			"name": "Sample Airtable record",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [0, 210],
+			"parameters": {
+				"content": "## Asset table\n`Created` (Created Time), `Prompt` (long text), and `Request ID` (text).\nTry “A chipped stone archway with moss around the base.” Use a stable UUID per asset revision.",
+				"width": 530,
+				"height": 164,
+				"color": 7
+			}
+		},
+		{
+			"id": "cf356df4-bd71-4551-872e-57c39e082d41",
+			"name": "New Game Asset Record",
+			"type": "n8n-nodes-base.airtableTrigger",
+			"typeVersion": 1,
+			"position": [0, 0],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyMinute"
+						}
+					]
+				},
+				"authentication": "airtableTokenApi",
+				"baseId": {
+					"__rl": true,
+					"value": "appREPLACEWITHBASE",
+					"mode": "id"
+				},
+				"tableId": {
+					"__rl": true,
+					"value": "tblREPLACEWITHTABLE",
+					"mode": "id"
+				},
+				"triggerField": "Created",
+				"downloadAttachments": false,
+				"additionalFields": {}
+			}
+		},
+		{
+			"id": "f84c3da3-6adc-4b0a-8a87-30f76b93d3af",
+			"name": "Validate Asset Record",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [270, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ typeof $json.fields?.Prompt === 'string' && $json.fields?.Prompt.trim().length >= 10 && $json.fields?.Prompt.trim().length <= 600 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.fields?.['Request ID'] ?? '') }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "5650657b-ebd5-4973-8c25-591ab07d4021",
+			"name": "Start Game Asset Text to 3D",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [540, 0],
+			"parameters": {
+				"operation": "textTo3d",
+				"quality": "basic",
+				"prompt": "={{ $json.fields.Prompt }}",
+				"options": {
+					"requestId": "={{ $json.fields['Request ID'] }}",
+					"maxCredits": 25
+				}
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "46dbc238-8408-4b83-8324-56b833cc8d87",
+			"name": "Wait for Cormak Generation",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [810, 0],
+			"parameters": {
+				"operation": "waitForGeneration",
+				"generationId": "={{ $json.generation_id ?? '' }}",
+				"pollInterval": 15,
+				"maxWait": 900,
+				"pollConcurrency": 1
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "2cad8de6-9c1a-4cba-810c-be95d511ffc2",
+			"name": "Check Game Model Readiness",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.3,
+			"position": [1080, 0],
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "strict",
+						"version": 3
+					},
+					"conditions": [
+						{
+							"leftValue": "={{ $json.status === 'completed' && !$json.timed_out }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					],
+					"combinator": "and"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "fb5387e0-dbd6-4821-8291-7451d1e4e440",
+			"name": "Download GLB",
+			"type": "n8n-nodes-cormak-3d.cormak3D",
+			"typeVersion": 1,
+			"position": [1350, 0],
+			"parameters": {
+				"operation": "downloadModel",
+				"generationId": "={{ $json.status === 'completed' && !$json.timed_out ? $json.generation_id : '' }}",
+				"outputProperty": "data"
+			},
+			"onError": "continueErrorOutput"
+		},
+		{
+			"id": "0ea70d7f-29b7-4f79-81aa-b5c79311d022",
+			"name": "Save GLB to the Game Project",
+			"type": "n8n-nodes-base.googleDrive",
+			"typeVersion": 3,
+			"position": [1620, 0],
+			"parameters": {
+				"resource": "file",
+				"operation": "upload",
+				"inputDataFieldName": "data",
+				"name": "={{ 'asset-' + $json.generation_id + '.glb' }}",
+				"driveId": {
+					"__rl": true,
+					"value": "My Drive",
+					"mode": "list"
+				},
+				"folderId": {
+					"__rl": true,
+					"value": "REPLACE_WITH_GAME_FOLDER_ID",
+					"mode": "id"
+				},
+				"options": {}
+			}
+		},
+		{
+			"id": "79cb6a50-6b1e-450d-85c6-4d03b64d8808",
+			"name": "Notify the Game Developer",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1890, 0],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'New game asset saved to the project folder: https://drive.google.com/open?id=' + $json.id }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "9362d04f-d77f-4803-870d-eb3b45376559",
+			"name": "Report Invalid Asset Record",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [540, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "Asset skipped. Check its prompt and request UUID in Airtable.",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "6bbc0ca0-622f-4f3d-8f29-540142e7bef4",
+			"name": "Report Game Generation Status",
+			"type": "n8n-nodes-base.telegram",
+			"typeVersion": 1.2,
+			"position": [1350, 420],
+			"parameters": {
+				"resource": "message",
+				"chatId": "REPLACE_WITH_CHAT_ID",
+				"operation": "sendMessage",
+				"text": "={{ 'Cormak generation ' + ($json.generation_id ?? 'unavailable') + ': ' + ($json.timed_out ? 'timed out; check the same ID later' : ($json.status ?? 'error')) + '. ' + ($json.error?.message ?? (typeof $json.error === 'string' ? $json.error : '')) }}",
+				"additionalFields": {
+					"appendAttribution": false
+				}
+			}
+		},
+		{
+			"id": "7240fc5d-c8f6-4f5f-8e1e-4aa108611cc8",
+			"name": "Check the Airtable asset record",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-75.60000000000001, -180.6],
+			"parameters": {
+				"content": "## Check the Airtable asset record\nRequire a usable description and a stable UUID for this asset revision.",
+				"width": 490,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "c86cf69c-ce2d-4c30-8db3-119361a03d57",
+			"name": "Generate the game asset",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [464.4, -180.6],
+			"parameters": {
+				"content": "## Generate the game asset\nWait for Cormak to produce the GLB before saving the file.",
+				"width": 1030,
+				"height": 143,
+				"color": 7
+			}
+		},
+		{
+			"id": "472e85c6-dd20-42f6-86a1-56eff804f270",
+			"name": "Save and notify",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [1544.3999999999999, -180.6],
+			"parameters": {
+				"content": "## Save and notify\nUse Drive permissions to control access to the stored model.",
+				"width": 490,
+				"height": 143,
+				"color": 7
+			}
+		}
+	],
+	"connections": {
+		"New Game Asset Record": {
+			"main": [
+				[
+					{
+						"node": "Validate Asset Record",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Validate Asset Record": {
+			"main": [
+				[
+					{
+						"node": "Start Game Asset Text to 3D",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Invalid Asset Record",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Start Game Asset Text to 3D": {
+			"main": [
+				[
+					{
+						"node": "Wait for Cormak Generation",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Game Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Wait for Cormak Generation": {
+			"main": [
+				[
+					{
+						"node": "Check Game Model Readiness",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Game Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Check Game Model Readiness": {
+			"main": [
+				[
+					{
+						"node": "Download GLB",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Game Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Download GLB": {
+			"main": [
+				[
+					{
+						"node": "Save GLB to the Game Project",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Report Game Generation Status",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Save GLB to the Game Project": {
+			"main": [
+				[
+					{
+						"node": "Notify the Game Developer",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"active": false,
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {}
+}
